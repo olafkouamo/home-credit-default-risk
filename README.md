@@ -16,7 +16,46 @@ The dataset used is from the Kaggle competition: Home Credit Default Risk. It co
 
 ### Main files used:
 
-![alt] "application_train.csv" - Main training data with loan application records.
-![alt] application_test.csv - Test set for which predictions are made.
-Additional metadata files covering previous loans, bureau data, etc. 
+- [application_train.csv] (#application_train.csv) - Main training data with loan application records.
+- [application_test.csv] (#application_test.csv) - Test set for which predictions are made.
+- [previous_application.csv] (#previous_application.csv) - Previous loans contracted by cleints
+- [bureau_balance.csv] (#bureau_balance.csv) - Monthly balances of previous credits in Credit Bureau.
+- [bureau.csv] (#bureau.csv) -  All client's previous credits provided by other financial institutions that were reported to Credit Bureau
 
+# Installation
+Clone the repository:
+
+```bash
+git clone https://github.com/olafkouamo/home-credit-default-risk.git
+cd home-credit-default-risk
+```
+Create a Python virtual environment (optional but recommended):
+
+
+```bash
+uv venv --python 3.12
+source .venv/bin/activate
+```
+
+intall require dependencies
+
+```bash
+pip instal -r requirements.txt
+```
+
+# Usage
+Place the dataset files (downloaded from Kaggle) into the data/ directory or update the paths in your scripts accordingly. In this projects put the dataset in **home-credit-default-risk/data** 
+Run the main notebook or scripts for exploratory data analysis and modeling,
+```bash
+jupyter notebook notebooks/credit_scoring.ipynb
+```
+
+# Modeling Approach
+The project involves the following steps:
+
+- **Exploratory Data Analysis (EDA)**: Understand the distribution of variables and detect missing values or imbalanced classes.
+- **Feature Engineering**: Create new variables from existing data and aggregate information from related tables.
+- **Data Preprocessing**: Handle missing values, encode categorical variables, and scale features if necessary.
+- **Model Training**: Use machine learning algorithms like LightGBM, XGBoost, or Random Forest to build predictive models.
+- **Evaluation**: Metrics such as ROC-AUC are used to evaluate model performance.
+- **Prediction**: Generate predictions for the test set and prepare submission for Kaggle competition.
