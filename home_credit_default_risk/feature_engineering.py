@@ -30,32 +30,6 @@ def _aggregate(df: pd.DataFrame, group_col: str, aggs: dict, prefix: str) -> pd.
 # ---------------------------------------------------------------------------
 # Behavioural tables
 # ---------------------------------------------------------------------------
-def build_installments_features(inst: pd.DataFrame) -> pd.DataFrame:
-    """Repayment behaviour on prior Home Credit loans.
-
-    This is the single most business-relevant table for a lender: it tells us
-    whether the person *actually paid on time* before. DPD > 0 = paid late.
-    """
-    df = inst.copy()
-    df["DPD"] = (df["DAYS_ENTRY_PAYMENT"] - df["DAYS_INSTALMENT"]).clip(lower=0)
-    df["DBD"] = (df["DAYS_INSTALMENT"] - df["DAYS_ENTRY_PAYMENT"]).clip(lower=0)
-    df["PAYMENT_RATIO"] = df["AMT_PAYMENT"] / df["AMT_INSTALMENT"].replace(0, np.nan)
-    df["PAYMENT_DIFF"] = df["AMT_INSTALMENT"] - df["AMT_PAYMENT"]
-    df["LATE_FLAG"] = (df["DPD"] > 0).astype(int)
-    df["UNDERPAID_FLAG"] = (df["PAYMENT_RATIO"] < 0.99).astype(int)
-
-    aggs = {
-        "DPD": ["mean", "max", "sum"],
-        "DBD": ["mean", "max"],
-        "PAYMENT_RATIO": ["mean", "min"],
-        "PAYMENT_DIFF": ["mean", "max"],
-        "LATE_FLAG": ["mean", "sum"],       # late-payment rate + count
-        "UNDERPAID_FLAG": ["mean"],
-        "AMT_PAYMENT": ["sum"],
-        "NUM_INSTALMENT_NUMBER": ["count"],  # activity volume
-    }
-    return _aggregate(df, "SK_ID_CURR", aggs, "INST")
-
 
 def build_bureau_features(bureau: pd.DataFrame, bureau_balance: pd.DataFrame) -> pd.DataFrame:
     """External credit-bureau history. For a thin-file client this is often
