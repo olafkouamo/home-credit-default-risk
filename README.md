@@ -64,23 +64,23 @@ The project involves the following steps:
 
 ## Loading data and config file
 ```python 
-from home_credit_default_risk import data_loading
+from home_credit_default_risk import data_loading, data
+data_config = data.DataConfig()
 
-with open("../config.yaml", "r") as file:
-    config = yaml.safe_load(file)
-
-config['data']['dir']='../data'
-tables = data_loading.load_tables(config,train_mode=True)
-param_distributions = config["model"]["param_distributions"]
+tables = data_loading.load_tables(data_config, train_mode=True)
+param_distributions = data_config.param_distributions
+id_col = data_config.id_col
+target_col = data_config.target_col
+columns_application = data_config.columns_application
 ```
 
 ## Launch the feature engineering
 ```python 
 from home_credit_default_risk import feature_engineering
 
-X, y, list_columns = feature_engineering.build_feature_matrix(tables=tables, id_col=config["data"]["id_col"],
-                                                              target_col=config["data"]["target_col"],
-                                                              columns_application=config["data"]["columns_application"],
+X, y, list_columns = feature_engineering.build_feature_matrix(tables=tables, id_col=id_col,
+                                                              target_col=target_col,
+                                                              columns_application=columns_application,
                                                               train_mode=True)
 ```
 
@@ -93,18 +93,33 @@ filepath_model = '../models/credit_model.pkl'
 load_and_save_model.save_model(model_final, filepath_model)
 
 ```
+We can also use bash mode to launch training. 
+```bash
+cd scripts
+python run_training.py
+```
 ## Prediction on application_test dataset
 
 ```python
 model = load_and_save_model.load_model(filepath_model)
 tables_prediction = data_loading.load_tables(config, train_mode=False)
-X_test, y, list_columns = feature_engineering.build_feature_matrix(tables=tables_prediction, id_col=config["data"]["id_col"],
-                                                              target_col=config["data"]["target_col"],
-                                                              columns_application=config["data"]["columns_application"],
+X_test, y, list_columns = feature_engineering.build_feature_matrix(tables=tables_prediction, id_col=id_col,
+                                                              target_col=target_col,
+                                                              columns_application=columns_application,
                                                               train_mode=False)
 y_pred_test = model.predict_proba(X_test[fair_features])[:, 1]
+df_test = tables_prediction["prediction"][[id_col] + columns_application]
+df_test["PREDICT_PROBA"] = y_pred_test
+df_test.to_csv(os.path.join(data_config._base_path, "predicted_data.csv"))
 
 ```
+In bash mode
+```bash
+cd scripts
+python run_prediction.py
+```
+It creates a CSV file named predicted_data.csv from application_test.csv by selecting certain columns and adding a column for the scoring probability. 
+
 # Results
 Initial experiments demonstrate that gradient boosting models  provide robust predictive performance on this dataset.
 The results are more comment in the notebook **credit_scoring.ipynb**.
