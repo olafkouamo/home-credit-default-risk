@@ -21,7 +21,7 @@ def _read(path: str, **kwargs) -> pd.DataFrame:
     return pd.read_csv(path, **kwargs)
 
 
-def load_tables(cfg: dict, train_mode=True) -> Dict[str, pd.DataFrame]:
+def load_tables(data_config, train_mode=True) -> Dict[str, pd.DataFrame]:
     """Load every table we use. Returns a dict keyed by logical name.
 
     Note on leakage: TARGET is defined at *application time*. Every behavioural
@@ -29,23 +29,15 @@ def load_tables(cfg: dict, train_mode=True) -> Dict[str, pd.DataFrame]:
     that happened *before* the current application, so joining them does not leak
     the future. We do NOT touch application_test.csv or any post-decision data.
     """
-    d = cfg["data"]
-    base = d["dir"]
+    base = data_config._base_path
+
 
     tables = {}
     if train_mode:
-        tables["application"] = _read(os.path.join(base, cfg["train"]["application"]))
+        tables["application"] = _read(os.path.join(base, data_config._train_application))
     else:
-        tables["prediction"] = _read(os.path.join(base, cfg["predict"]["prediction"]))
+        tables["prediction"] = _read(os.path.join(base, data_config._predict_application))
 
     for key in ["bureau", "bureau_balance", "previous_application"]:
-        if key in d:
-            tables[key] = _read(os.path.join(base, d[key]))
-    # tables = {
-    #     # "application": _read(os.path.join(base, d["application"])),
-    #     # "prediction": _read(os.path.join(base, d["prediction"])),
-    #     "bureau": _read(os.path.join(base, d["bureau"])),
-    #     "bureau_balance": _read(os.path.join(base, d["bureau_balance"])),
-    #     "previous_application": _read(os.path.join(base, d["previous_application"])),
-    # }
+        tables[key] = _read(os.path.join(base, getattr(data_config, f"_{key}")))
     return tables

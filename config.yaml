@@ -10,9 +10,7 @@ predict:
 
 data:
   # Where the Home Credit CSVs live (see README for the download instructions).
-  dir: "data"
-  application: "application_train.csv"
-  prediction: "application_test.csv"
+  dir: "../data"
   bureau: "bureau.csv"
   bureau_balance: "bureau_balance.csv"
   previous_application: "previous_application.csv"
@@ -27,14 +25,3 @@ model:
     learning_rate: [0.01, 0.05, 0.08, 0.1]
     n_estimators: [50, 100, 150, 200]
 
-
-# ---------------------------------------------------------------------------
-# Unit economics for the DECISION layer. These are illustrative placeholders.
-# In production they come from Finance / Risk, not from a data scientist's head.
-# The whole point is that the cutoff is a *business* object, parameterised here.
-# ---------------------------------------------------------------------------
-economics:
-  ead: 5000.0            # Exposure at default (avg outstanding principal), currency units
-  net_margin_rate: 0.18  # Expected lifetime net interest margin on a GOOD loan (of EAD)
-  lgd: 0.75              # Loss given default (fraction of EAD lost on a BAD loan)
-  # -> Break-even PD is derived analytically in decision.py from these.
