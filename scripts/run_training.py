@@ -1,20 +1,12 @@
 """End-to-end runner: load -> features -> CV train -> evaluate -> decide.
 
-Usage:
-    python scripts/run_pipeline.py --config config.yaml
-
-Produces console metrics and writes reports/metrics.json + reports/decision_curve.csv.
 """
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 
-import numpy as np
-import pandas as pd
-import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
