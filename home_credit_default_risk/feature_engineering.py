@@ -1,156 +1,78 @@
-"""Feature engineering.
-
-Philosophy:
-- The client is *thin-file*. In the real neobank the edge is transactional /
-  behavioural data, not the application form. So we put real work into the
-  behavioural tables (repayment history), and treat the application table's
-  strong-but-opaque scores (EXT_SOURCE_*) with suspicion, not reverence.
-- Every aggregate is per SK_ID_CURR so the grain matches the label.
-- Feature names are prefixed by source table so a reviewer can trace provenance
-  (and so adverse-action reason codes are readable later).
-"""
+"""Features at application grain, with auditable behavioural aggregates."""
 from __future__ import annotations
-
 from typing import List
-
 import numpy as np
 import pandas as pd
 
 
-# ---------------------------------------------------------------------------
-# Generic helper
-# ---------------------------------------------------------------------------
-def _aggregate(df: pd.DataFrame, group_col: str, aggs: dict, prefix: str) -> pd.DataFrame:
-    """Group-by aggregate and flatten the column MultiIndex into readable names."""
-    g = df.groupby(group_col).agg(aggs)
-    g.columns = [f"{prefix}_{c[0]}_{c[1]}".upper() for c in g.columns]
-    return g.reset_index()
+def _aggregate(df, group_col, aggs, prefix):
+    available = {k: v for k, v in aggs.items() if k in df.columns}
+    if not available:
+        return pd.DataFrame({group_col: df[group_col].drop_duplicates()})
+    out = df.groupby(group_col).agg(available)
+    out.columns = [f"{prefix}_{c}_{a}".upper() for c, a in out.columns]
+    return out.reset_index()
 
 
-# ---------------------------------------------------------------------------
-# Behavioural tables
-# ---------------------------------------------------------------------------
-
-def build_bureau_features(bureau: pd.DataFrame, bureau_balance: pd.DataFrame) -> pd.DataFrame:
-    """External credit-bureau history. For a thin-file client this is often
-    sparse — which is itself informative (few/no external tradelines)."""
+def build_bureau_features(bureau, bureau_balance):
     bb = bureau_balance.copy()
-    # STATUS in {C: closed, X: unknown, 0..5: months past due buckets}
-    bb["BB_DPD_FLAG"] = bb["STATUS"].isin(["1", "2", "3", "4", "5"]).astype(int)
-    bb_agg = _aggregate(
-        bb, "SK_ID_BUREAU",
-        {"MONTHS_BALANCE": ["min", "size"], "BB_DPD_FLAG": ["mean", "sum"]},
-        "BB",
-    )
-
+    if "STATUS" in bb:
+        bb["BB_DPD_FLAG"] = bb["STATUS"].astype(str).isin(list("12345")).astype(int)
+    bb_agg = _aggregate(bb, "SK_ID_BUREAU", {"MONTHS_BALANCE": ["min", "size"], "BB_DPD_FLAG": ["mean", "sum"]}, "BB")
     b = bureau.merge(bb_agg, on="SK_ID_BUREAU", how="left")
-    b["CREDIT_ACTIVE_BINARY"] = (b["CREDIT_ACTIVE"] == "Active").astype(int)
-    b["OVERDUE_FLAG"] = (b["CREDIT_DAY_OVERDUE"] > 0).astype(int)
-
-    aggs = {
-        "DAYS_CREDIT": ["mean", "min", "max"],
-        "CREDIT_DAY_OVERDUE": ["mean", "max"],
-        "AMT_CREDIT_SUM": ["sum", "mean"],
-        "AMT_CREDIT_SUM_DEBT": ["sum", "mean"],
-        "CREDIT_ACTIVE_BINARY": ["mean", "sum"],
-        "OVERDUE_FLAG": ["mean", "sum"],
-        "BB_BB_DPD_FLAG_MEAN": ["mean"],
-        "SK_ID_BUREAU": ["count"],   # number of external tradelines
-    }
-    # Some columns may not exist if the merge produced NaN-only; guard with intersection.
-    aggs = {k: v for k, v in aggs.items() if k in b.columns}
-    return _aggregate(b, "SK_ID_CURR", aggs, "BUREAU")
+    b["CREDIT_ACTIVE_BINARY"] = (b.get("CREDIT_ACTIVE", "") == "Active").astype(int)
+    b["OVERDUE_FLAG"] = (pd.to_numeric(b.get("CREDIT_DAY_OVERDUE", 0), errors="coerce") > 0).astype(int)
+    return _aggregate(b, "SK_ID_CURR", {
+        "DAYS_CREDIT": ["mean", "min", "max"], "CREDIT_DAY_OVERDUE": ["mean", "max"],
+        "AMT_CREDIT_SUM": ["sum", "mean"], "AMT_CREDIT_SUM_DEBT": ["sum", "mean"],
+        "CREDIT_ACTIVE_BINARY": ["mean", "sum"], "OVERDUE_FLAG": ["mean", "sum"],
+        "BB_BB_DPD_FLAG_MEAN": ["mean"], "SK_ID_BUREAU": ["count"]}, "BUREAU")
 
 
-def build_previous_app_features(prev: pd.DataFrame) -> pd.DataFrame:
-    """Prior applications to Home Credit: approval/refusal behaviour."""
-    df = prev.copy()
-    df["WAS_REFUSED"] = (df["NAME_CONTRACT_STATUS"] == "Refused").astype(int)
-    df["WAS_APPROVED"] = (df["NAME_CONTRACT_STATUS"] == "Approved").astype(int)
-    df["ASK_GET_RATIO"] = df["AMT_APPLICATION"] / df["AMT_CREDIT"].replace(0, np.nan)
-
-    aggs = {
-        "WAS_REFUSED": ["mean", "sum"],
-        "WAS_APPROVED": ["mean", "sum"],
-        "ASK_GET_RATIO": ["mean"],
-        "AMT_CREDIT": ["mean"],
-        "AMT_APPLICATION": ["mean", "max"],
-        "SK_ID_PREV": ["count"],
-    }
-    aggs = {k: v for k, v in aggs.items() if k in df.columns}
-    return _aggregate(df, "SK_ID_CURR", aggs, "PREV")
+def build_previous_app_features(prev):
+    d = prev.copy()
+    d["WAS_REFUSED"] = (d["NAME_CONTRACT_STATUS"] == "Refused").astype(int)
+    d["WAS_APPROVED"] = (d["NAME_CONTRACT_STATUS"] == "Approved").astype(int)
+    d["ASK_GET_RATIO"] = d["AMT_APPLICATION"] / d["AMT_CREDIT"].replace(0, np.nan)
+    return _aggregate(d, "SK_ID_CURR", {
+        "WAS_REFUSED": ["mean", "sum"], "WAS_APPROVED": ["mean", "sum"],
+        "ASK_GET_RATIO": ["mean", "median"], "AMT_CREDIT": ["mean"],
+        "AMT_APPLICATION": ["mean", "max"], "SK_ID_PREV": ["count"]}, "PREV")
 
 
-# ---------------------------------------------------------------------------
-# Application-level domain features
-# ---------------------------------------------------------------------------
-def add_application_domain_features(app: pd.DataFrame,
-                                    columns_application: List) -> pd.DataFrame:
-    df = app.copy()
-    # Convert age from negative days to years for readability
-    df['AGE_YEARS'] = (-df['DAYS_BIRTH'] / 365).round(1)
-
-    inc = df["AMT_INCOME_TOTAL"].replace(0, np.nan)
-    df["CREDIT_INCOME_RATIO"] = df["AMT_CREDIT"] / inc
-    df["ANNUITY_INCOME_RATIO"] = df["AMT_ANNUITY"] / inc
-    df["CREDIT_TERM"] = df["AMT_ANNUITY"] / df["AMT_CREDIT"].replace(0, np.nan)
-    created_columns = ["SK_ID_CURR", "CREDIT_INCOME_RATIO", "CREDIT_TERM", 
-                       "ANNUITY_INCOME_RATIO", 'AGE_YEARS']
-    if "TARGET" in df.columns:
-        phase_1_features = columns_application + created_columns + ["TARGET"]
-    else:
-        phase_1_features = columns_application + created_columns
-    return df[phase_1_features]
+def build_installment_features(inst):
+    d = inst.copy()
+    for c in ["AMT_INSTALMENT", "AMT_PAYMENT"]:
+        d[c] = pd.to_numeric(d[c], errors="coerce")
+    d["PAYMENT_SHORTFALL"] = (d["AMT_INSTALMENT"] - d["AMT_PAYMENT"]).clip(lower=0)
+    d["PAYMENT_RATIO"] = d["AMT_PAYMENT"] / d["AMT_INSTALMENT"].replace(0, np.nan)
+    d["LATE_DAYS"] = (d["DAYS_ENTRY_PAYMENT"] - d["DAYS_INSTALMENT"]).clip(lower=0)
+    return _aggregate(d, "SK_ID_CURR", {
+        "PAYMENT_SHORTFALL": ["mean", "sum", "max"], "PAYMENT_RATIO": ["mean", "min"],
+        "LATE_DAYS": ["mean", "max"], "SK_ID_PREV": ["nunique"]}, "INST")
 
 
-# ---------------------------------------------------------------------------
-# Orchestration
-# ---------------------------------------------------------------------------
-def build_feature_matrix(tables: dict, id_col: str, target_col: str,
-                         columns_application: List, train_mode: bool = True):
-    """Return (X, y, feature_names). One row per SK_ID_CURR.
-    Parameters:
-    ----------
-        tables: dict containing the source DataFrames
-        id_col: name of the unique identifier column (e.g., "SK_ID_CURR")
-        target_col: name of the target column (e.g., "TARGET")
-        columns_application: list of columns to use from the application data
-        train_mode: bool, True if the data contains the target (training phase)
+def add_application_domain_features(app, columns_application):
+    d = app.copy()
+    d["AGE_YEARS"] = (-d["DAYS_BIRTH"] / 365).round(1)
+    inc = d["AMT_INCOME_TOTAL"].replace(0, np.nan)
+    d["CREDIT_INCOME_RATIO"] = d["AMT_CREDIT"] / inc
+    d["ANNUITY_INCOME_RATIO"] = d["AMT_ANNUITY"] / inc
+    d["CREDIT_TERM"] = d["AMT_ANNUITY"] / d["AMT_CREDIT"].replace(0, np.nan)
+    cols = list(dict.fromkeys([c for c in columns_application if c in d] + ["SK_ID_CURR", "AGE_YEARS", "CREDIT_INCOME_RATIO", "ANNUITY_INCOME_RATIO", "CREDIT_TERM"]))
+    if "TARGET" in d: cols.append("TARGET")
+    return d[cols]
 
-     Returns:
-     --------
-        X: DataFrame of features
-        y: Series of the target (or None if train_mode=False)
-        feature_names: list of feature/column names
 
-    """
-    if train_mode:
-        app = add_application_domain_features(tables["application"], columns_application)
-    else:
-        app = add_application_domain_features(tables["prediction"], columns_application)
-
-    bureau_f = build_bureau_features(tables["bureau"], tables["bureau_balance"])
-    prev_f = build_previous_app_features(tables["previous_application"])
-
-    df = app.merge(bureau_f, on=id_col, how="left") \
-            .merge(prev_f, on=id_col, how="left")
-
-    # Coverage flags: "did this client have ANY behavioural history?" is itself a
-    # feature for a thin-file population.
-    # df["HAS_INSTALMENT_HISTORY"] = df["INST_NUM_INSTALMENT_NUMBER_COUNT"].notna().astype(int)
+def build_feature_matrix(tables, id_col, target_col, columns_application, train_mode=True):
+    app = tables["application"] if train_mode else tables["prediction"]
+    df = add_application_domain_features(app, columns_application)
+    for f in (build_bureau_features(tables["bureau"], tables["bureau_balance"]), build_previous_app_features(tables["previous_application"]), build_installment_features(tables["installments_payments"])):
+        df = df.merge(f, on=id_col, how="left")
     df["HAS_BUREAU_HISTORY"] = df.filter(like="BUREAU_").notna().any(axis=1).astype(int)
-
-    drop = [c for c in [id_col, target_col] if c in df.columns]
-
-    if train_mode and target_col in df.columns:
-        y = df[target_col].astype(int)
-    else:
-        y=None
-
-    X = df.drop(columns=drop)
-
-    # Encode object columns deterministically (factorize -> integer codes).
-    for c in X.select_dtypes(include=["object"]).columns:
-        X[c] = pd.factorize(X[c])[0]
-
+    y = df[target_col].astype(int) if train_mode and target_col in df else None
+    X = df.drop(columns=[c for c in [id_col, target_col] if c in df])
+    # Stable, model-friendly encoding; missing values remain explicit.
+    for c in X.select_dtypes(include=["object", "category"]).columns:
+        X[c] = X[c].astype("category").cat.codes.replace(-1, np.nan)
     return X, y, list(X.columns)

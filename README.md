@@ -120,10 +120,53 @@ python run_prediction.py
 ```
 It creates a CSV file named predicted_data.csv from application_test.csv by selecting certain columns and adding a column for the scoring probability. 
 
-# Results
-Initial experiments demonstrate that gradient boosting models  provide robust predictive performance on this dataset.
-The results are more comment in the notebook **credit_scoring.ipynb**.
+# Production-readiness notes
 
-# References
-- **Kaggle Home Credit Default Risk Competition**
-- **XGBoost Documentation**
+## Credit model
+- Label: `TARGET=1`, payment difficulties in `application_train.csv`.
+- Grain: one row per `SK_ID_CURR`; all joins are pre-application history.
+- Behavioural features: bureau + bureau_balance, previous applications, and installment repayment aggregates (shortfall, payment ratio, lateness).
+- Validation: stratified holdout for this baseline; before launch, use an out-of-time split and repeated/temporal monitoring. Report ROC-AUC, PR-AUC, Brier/calibration, bad rate by score decile, and confidence intervals.
+- Observed baseline run: ROC-AUC 0.7270, PR-AUC 0.2079, Brier 0.0695. These are validation estimates, not a guarantee.
+
+## Decision policy
+The probability is not the decision. Select the cutoff with an explicit expected-value table using approved values for loss on a default, margin on a good loan, funding/operational costs and customer harm. Use three bands: approve, manual review, decline. Recalibrate probabilities before using economic loss. The current script's `0.16` is an illustrative validation cutoff only and must not be treated as a production risk appetite.
+
+## Fraud is separate
+`TARGET` contains credit performance, not fraud. Do not call a high credit score a fraud decision. 
+I add 
+```python
+    df_test["FRAUD_REVIEW"] = "NO_FRAUD_LABEL_IN_DATA"
+```
+to explicitly indicate that the prediction file does not contain any fraud decision actually calculated.
+This refers to the fact that:
+
+- TARGET measures the credit default risk;
+- no column in the dataset provides a confirmed fraud label;
+- it would therefore be incorrect to deduce fraud directly from the default score.
+The column produced in predicted_data.csv is thus a documentary placeholder, not a fraud model. It indicates:
+no fraud review has been performed, as no fraud label or score is available in the data.
+However, for a clean production version, I probably would not keep this column with a constant value.
+The fraud score should be built separately using signals such as:
+
+- reuse of the same device or phone number;
+- velocity of applications;
+- identity inconsistencies;
+- linked addresses or accounts;
+- chargebacks and abuse confirmations;
+- unusual transactional behaviors.
+
+Similarly, this line:
+
+```
+python
+cutoff = 0.16
+```
+is a credit default threshold, not a fraud threshold. It corresponds to the illustrative cutoff obtained on the validation sample. It should not be interpreted as a rule.
+The cutoff must be adjusted according to the bank's business objectives. For example, if the bank has excess liquidity, it can afford to lower this cutoff to expand credit access to more customers. Conversely, if liquidity is limited, the bank will need to increase this cutoff to grant credit only to borrowers with a very high probability of repayment.
+
+## Fairness, governance and impact
+- Test approval, referral, bad rate, calibration and error rates by legally permitted protected groups and thin-file coverage bands; investigate proxy variables and intersectional groups.
+- Maintain feature lineage, point-in-time availability, model/version hashes, reason codes, adverse-action explanations, access controls, retention limits and a champion/challenger process.
+- Measure a randomized holdout or phased rollout: approval and funded-loan rate, incremental good borrowers, default/loss, fraud loss, unit economics, time to decision, complaints and appeals. Monitor drift, PSI, calibration, bad rate and population mix with alert thresholds and rollback criteria.
+

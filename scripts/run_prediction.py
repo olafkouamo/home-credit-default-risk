@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -40,9 +41,14 @@ def main(filepath_model: str):
     print("[3/3] Load best model in pickle file and applies it on predict dataset ...")
     model = load_and_save_model.load_model(filepath_model)
     y_pred_test = model.predict_proba(X_test[fair_features])[:, 1]
-    df_test = tables["prediction"][[id_col] + columns_application]
+    df_test = tables["prediction"][[id_col] + columns_application].copy()
     df_test["PREDICT_PROBA"] = y_pred_test
-    df_test.to_csv(os.path.join(data_config._base_path, "predicted_data.csv"))
+    # Credit decision is deliberately separate from the model score. The cutoff
+    # must be approved from a utility / risk appetite analysis, not chosen by AUC.
+    cutoff = 0.16
+    df_test["CREDIT_DECISION"] = np.where(df_test["PREDICT_PROBA"] < cutoff, "APPROVE", "REFER_OR_DECLINE")
+    df_test["FRAUD_REVIEW"] = "NO_FRAUD_LABEL_IN_DATA"
+    df_test.to_csv(os.path.join(data_config._base_path, "predicted_data.csv"), index=False)
 
    
 

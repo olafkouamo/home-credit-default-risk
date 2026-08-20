@@ -38,6 +38,6 @@ def load_tables(data_config, train_mode=True) -> Dict[str, pd.DataFrame]:
     else:
         tables["prediction"] = _read(os.path.join(base, data_config._predict_application))
 
-    for key in ["bureau", "bureau_balance", "previous_application"]:
+    for key in ["bureau", "bureau_balance", "previous_application", "installments_payments"]:
         tables[key] = _read(os.path.join(base, getattr(data_config, f"_{key}")))
     return tables

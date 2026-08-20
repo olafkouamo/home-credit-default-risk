@@ -14,6 +14,7 @@ data:
   bureau: "bureau.csv"
   bureau_balance: "bureau_balance.csv"
   previous_application: "previous_application.csv"
+  installments_payments: "installments_payments.csv"
   id_col: "SK_ID_CURR"
   target_col: "TARGET"
   columns_application: ['AMT_INCOME_TOTAL', 'AMT_CREDIT', 'CODE_GENDER', 'NAME_EDUCATION_TYPE']
